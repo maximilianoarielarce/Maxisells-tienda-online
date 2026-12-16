@@ -1,0 +1,49 @@
+name: Sincronizar con el proveedor
+
+on:
+  schedule:
+    # Horarios en UTC (Argentina = UTC-3)
+    - cron: '7 * * * *'     # rápida: cada hora
+    - cron: '23 7 * * *'    # completa: 4:23 h Argentina
+    - cron: '23 17 * * *'   # completa: 14:23 h Argentina
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'rapida o completa'
+        required: true
+        default: rapida
+        type: choice
+        options: [rapida, completa]
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: sync/requirements.txt
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Herramientas para revisar fotos nuevas
+        run: |
+          sudo apt-get install -y -qq tesseract-ocr > /dev/null
+          pip install -q -r sync/requirements.txt
+      - name: Sincronizar
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          MODO="rapida"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then MODO="${{ inputs.modo }}"; fi
+          if [ "${{ github.event.schedule }}" = "23 7 * * *" ] || [ "${{ github.event.schedule }}" = "23 17 * * *" ]; then MODO="completa"; fi
+          node sync/run.mjs "$MODO"

@@ -1,0 +1,25 @@
+{
+  "name": "maxisells",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "db:setup": "node --env-file-if-exists=.env db/setup.mjs",
+    "sync:rapida": "node --env-file-if-exists=.env sync/run.mjs rapida",
+    "sync:completa": "node --env-file-if-exists=.env sync/run.mjs completa"
+  },
+  "dependencies": {
+    "next": "^16.5.2",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "typescript": "^5.9.3"
+  }
+}
