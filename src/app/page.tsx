@@ -40,7 +40,7 @@ export default async function Home() {
         <section className="container section">
           <h2>Destacados</h2>
           <div className="grid">
-            {featured.map((p) => <ProductCard key={p.id} p={p} cotizacion={cotizacion} />)}
+            {featured.map((p, i) => <ProductCard key={p.id} p={p} cotizacion={cotizacion} priority={i === 0} />)}
           </div>
         </section>
       )}

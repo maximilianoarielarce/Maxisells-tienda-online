@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useCart, MAX_QTY } from './CartProvider';
 import { formatARS, formatUSD, usdFromArs } from '@/lib/format';
 import type { Variant } from '@/lib/catalog';
+import { whatsappLink } from '@/lib/site';
 
 export default function AddToCart({
   slug, name, image, optionNames, variants, cotizacion,
@@ -19,6 +20,7 @@ export default function AddToCart({
   const v = variants.find((x) => x.id === variantId) ?? firstAvailable;
   const usd = usdFromArs(v.price, cotizacion);
   const label = v.options.join(' / ');
+  const waText = `Hola! Me interesa este producto: ${name}${label ? ` (${label})` : ''} - ${formatARS(v.price)}`;
 
   return (
     <div className="buy-box">
@@ -66,6 +68,10 @@ export default function AddToCart({
       ) : (
         <p className="out-msg">Sin stock por el momento.</p>
       )}
+
+      <a href={whatsappLink(waText)} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp btn-block">
+        Consultar por WhatsApp
+      </a>
     </div>
   );
 }

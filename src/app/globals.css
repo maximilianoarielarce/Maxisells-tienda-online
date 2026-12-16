@@ -24,6 +24,7 @@ body {
 img { max-width: 100%; display: block; }
 a { color: var(--blue-dark); text-decoration: none; }
 a:hover { text-decoration: underline; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 .5rem; }
 h2 { font-size: 1.25rem; margin: 0 0 1rem; }
 main { min-height: 60vh; }
@@ -43,8 +44,8 @@ main { min-height: 60vh; }
   text-decoration: none !important;
 }
 .btn:disabled { opacity: .6; cursor: default; }
-.btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
-.btn-primary:hover { background: var(--blue-dark); }
+.btn-primary { background: var(--blue-dark); border-color: var(--blue-dark); color: #fff; }
+.btn-primary:hover { background: #174bb0; border-color: #174bb0; }
 .btn-ghost { background: transparent; border-color: rgba(255,255,255,.35); color: #fff; }
 .btn-ghost-dark { background: transparent; border-color: var(--line); color: var(--text); }
 .btn-small { padding: 8px 14px; font-size: .9rem; }
@@ -55,9 +56,9 @@ main { min-height: 60vh; }
 .site-header { background: var(--navy); color: #fff; position: sticky; top: 0; z-index: 20; }
 .header-row { display: flex; align-items: center; gap: 16px; padding-top: 12px; padding-bottom: 12px; }
 .brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 800; font-size: 1.3rem; text-decoration: none !important; }
-.search { flex: 1; display: flex; max-width: 620px; margin: 0 auto; }
+.search { flex: 1; display: flex; max-width: 620px; margin: 0 auto; min-width: 0; }
 .search input { flex: 1; padding: 10px 14px; border-radius: 10px 0 0 10px; border: 0; font: inherit; min-width: 0; }
-.search button { border: 0; background: var(--blue); color: #fff; padding: 0 18px; border-radius: 0 10px 10px 0; font: inherit; font-weight: 600; cursor: pointer; }
+.search button { border: 0; background: var(--blue-dark); color: #fff; padding: 0 18px; border-radius: 0 10px 10px 0; font: inherit; font-weight: 600; cursor: pointer; }
 .cart-link { display: flex; align-items: center; gap: 6px; color: #fff; position: relative; font-weight: 600; text-decoration: none !important; }
 .cart-badge { background: var(--blue); border-radius: 999px; padding: 0 8px; font-size: .8rem; }
 /* Menú principal con paneles de categorías */
@@ -104,7 +105,7 @@ main { min-height: 60vh; }
 .card-img { position: relative; aspect-ratio: 1; background: #fff; padding: 12px; display: flex; align-items: center; justify-content: center; }
 .card-img img { max-height: 100%; object-fit: contain; }
 .no-img { color: var(--muted); display: flex; align-items: center; justify-content: center; aspect-ratio: 1; background: #fff; }
-.tag { position: absolute; top: 10px; left: 10px; background: var(--green); color: #fff; font-size: .75rem; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
+.tag { position: absolute; top: 10px; left: 10px; background: #0d7a3c; color: #fff; font-size: .75rem; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
 .tag-out { background: #8a93a8; }
 .card-body { padding: 12px 14px 16px; border-top: 1px solid var(--line); flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .card-body h3 { font-size: .95rem; font-weight: 500; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -268,3 +269,12 @@ select, input, textarea { font: inherit; padding: 9px 12px; border: 1px solid va
 .side-more summary::-webkit-details-marker { display: none; }
 .side-more[open] summary { display: none; }
 .side-back { display: block; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: .9rem; }
+
+/* WhatsApp */
+.btn-whatsapp { background: #25d366; border-color: #25d366; color: #0b141a; text-align: center; justify-content: center; }
+.btn-whatsapp:hover { background: #1ebe5b; border-color: #1ebe5b; color: #0b141a; }
+.wa-float { position: fixed; right: 20px; bottom: 20px; width: 58px; height: 58px; border-radius: 50%; background: #25d366; color: #0b141a; display: flex; align-items: center; justify-content: center; z-index: 40; box-shadow: 0 6px 18px rgba(0,0,0,.25); transition: transform .2s ease; }
+.wa-float:hover { transform: scale(1.08); }
+@media (max-width: 639px) {
+  .wa-float { width: 52px; height: 52px; right: 14px; bottom: 14px; }
+}

@@ -62,7 +62,6 @@ export default async function Header() {
               )}
             </li>
           )}
-          <li><a href="#contacto">Contacto</a></li>
         </ul>
       </nav>
 
@@ -88,7 +87,6 @@ export default async function Header() {
               ))}
             </div>
           ))}
-          <a href="#contacto" className="mobile-link">Contacto</a>
         </div>
       </details>
 
