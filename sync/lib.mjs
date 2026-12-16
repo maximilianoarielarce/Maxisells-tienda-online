@@ -22,7 +22,7 @@ export function createPool() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Falta DATABASE_URL');
   const local = /localhost|127\.0\.0\.1/.test(url);
-  return new pg.Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 4 });
+  return new pg.Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 10 });
 }
 
 // ---------- Descarga ----------
@@ -154,113 +154,68 @@ export function imagePath(url) {
 
 // ---------- Guardado ----------
 
-async function categoryId(db, name, parent) {
-  const slug = parent ? `${parent.slug}-${slugify(name)}` : slugify(name);
-  const { rows } = await db.query(
-    `INSERT INTO categories (name, slug, parent_id) VALUES ($1, $2, $3)
-     ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, parent_id = EXCLUDED.parent_id RETURNING id`,
-    [name, slug, parent?.id ?? null]
-  );
-  return { id: rows[0].id, slug };
-}
-
-async function uniqueSlug(db, base, handle) {
-  let slug = base || 'producto';
-  for (let n = 2; ; n++) {
-    const { rows } = await db.query('SELECT 1 FROM products WHERE slug = $1 AND source_handle <> $2', [slug, handle]);
-    if (!rows.length) return slug;
-    slug = `${base}-${n}`;
-  }
-}
-
 /** Huella de lo que se leyó del proveedor (y de lo que cambia cómo se guarda). */
 export function productHash(p) {
   const overrides = OVERRIDES.filter((o) => o.handle === p.handle);
   return crypto.createHash('sha1').update(JSON.stringify({ v: 1, p, MARKUP, overrides })).digest('hex');
 }
 
-/** Crea o actualiza un producto leído del proveedor. */
+/** Crea o actualiza un producto leído del proveedor (un solo viaje a la base: ver upsert_product en db/schema.sql). */
 export async function upsertProduct(pool, p, lastmod) {
-  const db = await pool.connect();
-  try {
-    await db.query('BEGIN');
-    const catNames = p.categories.map(cleanText).filter(Boolean);
-    const cat = catNames[0] ? await categoryId(db, catNames[0], null) : null;
-    const sub = cat && catNames[1] ? await categoryId(db, catNames[1], cat) : null;
+  const catNames = p.categories.map(cleanText).filter(Boolean);
+  const cat = catNames[0] ? { name: catNames[0], slug: slugify(catNames[0]) } : null;
+  const sub = cat && catNames[1] ? { name: catNames[1], slug: `${cat.slug}-${slugify(catNames[1])}` } : null;
 
-    const imgs = p.images.map(imagePath);
-    for (const [n, u] of p.images.entries()) {
-      await db.query('INSERT INTO images (hash, url, path) VALUES ($1, $2, $3) ON CONFLICT (hash) DO UPDATE SET path = EXCLUDED.path', [imgs[n].hash, u, imgs[n].path]);
+  const imgs = p.images.map(imagePath);
+  const images = p.images.map((u, n) => ({ hash: imgs[n].hash, url: u, path: imgs[n].path }));
+  const warnings = [];
+  const supplierPrice = p.variants[0]?.price;
+  for (const o of OVERRIDES.filter((o) => o.handle === p.handle)) {
+    const n = p.images.indexOf(o.image);
+    if (n < 0) {
+      warnings.push(`${cleanText(p.name)}: el proveedor cambió la foto que estaba editada (${o.file})`);
+      continue;
     }
-    const warnings = [];
-    const supplierPrice = p.variants[0]?.price;
-    for (const o of OVERRIDES.filter((o) => o.handle === p.handle)) {
-      const n = p.images.indexOf(o.image);
-      if (n < 0) {
-        warnings.push(`${cleanText(p.name)}: el proveedor cambió la foto que estaba editada (${o.file})`);
-        continue;
-      }
-      imgs[n] = { ...imgs[n], path: `/overrides/${o.file}` };
-      if (supplierPrice !== o.supplier_price) {
-        warnings.push(`${cleanText(p.name)}: cambió el precio y la foto editada (${o.file}) muestra el precio viejo`);
-      }
+    imgs[n] = { ...imgs[n], path: `/overrides/${o.file}` };
+    if (supplierPrice !== o.supplier_price) {
+      warnings.push(`${cleanText(p.name)}: cambió el precio y la foto editada (${o.file}) muestra el precio viejo`);
     }
-    const pathFor = (u) => {
-      if (!u) return null;
-      const n = p.images.indexOf(u);
-      return n >= 0 ? imgs[n].path : null;
-    };
-
-    const name = replaceSupplierPrice(cleanText(p.name) || p.name, supplierPrice);
-    const brand = p.brand && !/scottie/i.test(p.brand) ? p.brand : null;
-    const slug = await uniqueSlug(db, replaceSupplierPrice(slugify(p.handle), supplierPrice, '-'), p.handle);
-
-    const { rows } = await db.query(
-      `INSERT INTO products (slug, source_handle, source_lastmod, synced_at, name, brand, description_html, images, category_id, subcategory_id, option_names, active, source_hash)
-       VALUES ($1,$2,$3,NOW(),$4,$5,$6,$7,$8,$9,$10,TRUE,$11)
-       ON CONFLICT (source_handle) DO UPDATE SET slug = EXCLUDED.slug, source_lastmod = EXCLUDED.source_lastmod, synced_at = NOW(), source_hash = EXCLUDED.source_hash,
-         name = EXCLUDED.name, brand = EXCLUDED.brand, description_html = EXCLUDED.description_html, images = EXCLUDED.images,
-         category_id = EXCLUDED.category_id, subcategory_id = EXCLUDED.subcategory_id, option_names = EXCLUDED.option_names, active = TRUE
-       RETURNING id, (xmax = 0) AS inserted`,
-      [slug, p.handle, lastmod, name, brand, cleanDescription(p.description_html), imgs.map((x) => x.path), cat?.id ?? null, sub?.id ?? null, p.option_names.map(cleanText), productHash(p)]
-    );
-    const productId = rows[0].id;
-
-    // Variantes: se actualizan en el lugar para no romper carritos abiertos.
-    const { rows: existing } = await db.query('SELECT id, sku, options FROM variants WHERE product_id = $1', [productId]);
-    const key = (sku, options) => `${sku ?? ''}|${options.join('/')}`;
-    const byKey = new Map(existing.map((v) => [key(v.sku, v.options), v.id]));
-    const keep = new Set();
-    for (const v of p.variants) {
-      const options = v.options.map(cleanText);
-      const values = [v.sku, options, withMarkup(v.price), withMarkup(v.compare_at), v.price, v.available, pathFor(v.image_url)];
-      const id = byKey.get(key(v.sku, options));
-      if (id) {
-        keep.add(id);
-        await db.query(
-          'UPDATE variants SET sku=$2, options=$3, price=$4, compare_at=$5, supplier_price=$6, available=$7, image=$8 WHERE id=$1',
-          [id, ...values]
-        );
-      } else {
-        const { rows: ins } = await db.query(
-          `INSERT INTO variants (product_id, sku, options, price, compare_at, supplier_price, available, image)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-          [productId, ...values]
-        );
-        keep.add(ins[0].id);
-      }
-    }
-    const remove = existing.map((v) => v.id).filter((id) => !keep.has(id));
-    if (remove.length) await db.query('DELETE FROM variants WHERE id = ANY($1::int[])', [remove]);
-
-    await db.query('COMMIT');
-    return { result: rows[0].inserted ? 'nuevo' : 'actualizado', warnings };
-  } catch (e) {
-    await db.query('ROLLBACK');
-    throw e;
-  } finally {
-    db.release();
   }
+  const pathFor = (u) => {
+    if (!u) return null;
+    const n = p.images.indexOf(u);
+    return n >= 0 ? imgs[n].path : null;
+  };
+
+  const data = {
+    handle: p.handle,
+    lastmod,
+    hash: productHash(p),
+    slug: replaceSupplierPrice(slugify(p.handle), supplierPrice, '-'),
+    name: replaceSupplierPrice(cleanText(p.name) || p.name, supplierPrice),
+    brand: p.brand && !/scottie/i.test(p.brand) ? p.brand : null,
+    description: cleanDescription(p.description_html),
+    option_names: p.option_names.map(cleanText),
+    cat,
+    sub,
+    images,
+    product_images: imgs.map((x) => x.path),
+    variants: p.variants.map((v) => {
+      const options = v.options.map(cleanText);
+      return {
+        key: `${v.sku ?? ''}|${options.join('/')}`,
+        sku: v.sku,
+        options,
+        price: withMarkup(v.price),
+        compare_at: withMarkup(v.compare_at),
+        supplier_price: v.price,
+        available: v.available,
+        image: pathFor(v.image_url),
+      };
+    }),
+  };
+  const { rows } = await pool.query('SELECT upsert_product($1::jsonb) AS r', [JSON.stringify(data)]);
+  return { result: rows[0].r.inserted ? 'nuevo' : 'actualizado', warnings };
 }
 
 /** Ejecuta fn sobre items con N tareas en paralelo. */

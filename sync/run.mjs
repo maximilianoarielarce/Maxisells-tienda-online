@@ -48,7 +48,7 @@ try {
 
   const gone = [];
   const unchanged = [];
-  await runPool(todo, 6, async ([handle, lastmod]) => {
+  await runPool(todo, 10, async ([handle, lastmod]) => {
     try {
       const { status, text } = await fetchText(`${SUPPLIER}/productos/${encodeURIComponent(handle)}/`);
       if (status === 404) return gone.push(handle);

@@ -128,3 +128,78 @@ CREATE OR REPLACE FUNCTION visible_images(imgs TEXT[]) RETURNS TEXT[] AS $$
     OR (i.choice IS DISTINCT FROM 'oculta' AND (i.status IN ('ok', 'editada') OR (i.status = 'fallo' AND i.choice = 'original')))
   )
 $$ LANGUAGE sql STABLE;
+
+-- Guarda un producto leído del proveedor en un solo paso (categorías, fotos, producto y variantes).
+-- La sincronización le manda todo armado en un JSON; así hace un solo viaje a la base por producto.
+CREATE OR REPLACE FUNCTION upsert_product(d JSONB) RETURNS JSONB AS $$
+DECLARE
+  cat_id INTEGER;
+  sub_id INTEGER;
+  pid INTEGER;
+  was_inserted BOOLEAN;
+  s TEXT;
+  n INTEGER := 2;
+BEGIN
+  IF jsonb_typeof(d->'cat') = 'object' THEN
+    INSERT INTO categories (name, slug, parent_id) VALUES (d->'cat'->>'name', d->'cat'->>'slug', NULL)
+    ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, parent_id = NULL RETURNING id INTO cat_id;
+    IF jsonb_typeof(d->'sub') = 'object' THEN
+      INSERT INTO categories (name, slug, parent_id) VALUES (d->'sub'->>'name', d->'sub'->>'slug', cat_id)
+      ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, parent_id = EXCLUDED.parent_id RETURNING id INTO sub_id;
+    END IF;
+  END IF;
+
+  INSERT INTO images (hash, url, path)
+  SELECT x->>'hash', x->>'url', x->>'path' FROM jsonb_array_elements(d->'images') x
+  ON CONFLICT (hash) DO UPDATE SET path = EXCLUDED.path;
+
+  s := COALESCE(NULLIF(d->>'slug', ''), 'producto');
+  WHILE EXISTS (SELECT 1 FROM products WHERE slug = s AND source_handle <> d->>'handle') LOOP
+    s := COALESCE(NULLIF(d->>'slug', ''), 'producto') || '-' || n;
+    n := n + 1;
+  END LOOP;
+
+  INSERT INTO products (slug, source_handle, source_lastmod, synced_at, name, brand, description_html, images,
+                        category_id, subcategory_id, option_names, active, source_hash)
+  VALUES (s, d->>'handle', d->>'lastmod', NOW(), d->>'name', d->>'brand', d->>'description',
+          ARRAY(SELECT jsonb_array_elements_text(d->'product_images')), cat_id, sub_id,
+          ARRAY(SELECT jsonb_array_elements_text(d->'option_names')), TRUE, d->>'hash')
+  ON CONFLICT (source_handle) DO UPDATE SET slug = EXCLUDED.slug, source_lastmod = EXCLUDED.source_lastmod, synced_at = NOW(),
+    source_hash = EXCLUDED.source_hash, name = EXCLUDED.name, brand = EXCLUDED.brand, description_html = EXCLUDED.description_html,
+    images = EXCLUDED.images, category_id = EXCLUDED.category_id, subcategory_id = EXCLUDED.subcategory_id,
+    option_names = EXCLUDED.option_names, active = TRUE
+  RETURNING id, (xmax = 0) INTO pid, was_inserted;
+
+  -- Variantes: se actualizan en el lugar (por SKU + opciones) para no romper carritos abiertos.
+  WITH inc AS (
+    SELECT DISTINCT ON (x->>'key') x->>'key' AS k, x->>'sku' AS sku, ARRAY(SELECT jsonb_array_elements_text(x->'options')) AS options,
+           (x->>'price')::INTEGER AS price, (x->>'compare_at')::INTEGER AS compare_at, (x->>'supplier_price')::NUMERIC AS supplier_price,
+           (x->>'available')::BOOLEAN AS available, x->>'image' AS image
+    FROM jsonb_array_elements(d->'variants') x
+  )
+  DELETE FROM variants v WHERE v.product_id = pid
+    AND NOT EXISTS (SELECT 1 FROM inc i WHERE i.k = COALESCE(v.sku, '') || '|' || array_to_string(v.options, '/'));
+
+  WITH inc AS (
+    SELECT DISTINCT ON (x->>'key') x->>'key' AS k, x->>'sku' AS sku, ARRAY(SELECT jsonb_array_elements_text(x->'options')) AS options,
+           (x->>'price')::INTEGER AS price, (x->>'compare_at')::INTEGER AS compare_at, (x->>'supplier_price')::NUMERIC AS supplier_price,
+           (x->>'available')::BOOLEAN AS available, x->>'image' AS image
+    FROM jsonb_array_elements(d->'variants') x
+  )
+  UPDATE variants v SET sku = i.sku, options = i.options, price = i.price, compare_at = i.compare_at,
+         supplier_price = i.supplier_price, available = i.available, image = i.image
+    FROM inc i WHERE v.product_id = pid AND i.k = COALESCE(v.sku, '') || '|' || array_to_string(v.options, '/');
+
+  WITH inc AS (
+    SELECT DISTINCT ON (x->>'key') x->>'key' AS k, x->>'sku' AS sku, ARRAY(SELECT jsonb_array_elements_text(x->'options')) AS options,
+           (x->>'price')::INTEGER AS price, (x->>'compare_at')::INTEGER AS compare_at, (x->>'supplier_price')::NUMERIC AS supplier_price,
+           (x->>'available')::BOOLEAN AS available, x->>'image' AS image
+    FROM jsonb_array_elements(d->'variants') x
+  )
+  INSERT INTO variants (product_id, sku, options, price, compare_at, supplier_price, available, image)
+  SELECT pid, i.sku, i.options, i.price, i.compare_at, i.supplier_price, i.available, i.image FROM inc i
+  WHERE NOT EXISTS (SELECT 1 FROM variants v WHERE v.product_id = pid AND COALESCE(v.sku, '') || '|' || array_to_string(v.options, '/') = i.k);
+
+  RETURN jsonb_build_object('id', pid, 'inserted', was_inserted);
+END
+$$ LANGUAGE plpgsql;
