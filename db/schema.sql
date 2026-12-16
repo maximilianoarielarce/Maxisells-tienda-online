@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS products (
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Huella del producto leído del proveedor: si no cambió, la sincronización no lo vuelve a guardar.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS source_hash TEXT;
 CREATE INDEX IF NOT EXISTS products_category_idx ON products(category_id);
 CREATE INDEX IF NOT EXISTS products_subcategory_idx ON products(subcategory_id);
 

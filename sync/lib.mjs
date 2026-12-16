@@ -173,6 +173,12 @@ async function uniqueSlug(db, base, handle) {
   }
 }
 
+/** Huella de lo que se leyó del proveedor (y de lo que cambia cómo se guarda). */
+export function productHash(p) {
+  const overrides = OVERRIDES.filter((o) => o.handle === p.handle);
+  return crypto.createHash('sha1').update(JSON.stringify({ v: 1, p, MARKUP, overrides })).digest('hex');
+}
+
 /** Crea o actualiza un producto leído del proveedor. */
 export async function upsertProduct(pool, p, lastmod) {
   const db = await pool.connect();
@@ -210,13 +216,13 @@ export async function upsertProduct(pool, p, lastmod) {
     const slug = await uniqueSlug(db, replaceSupplierPrice(slugify(p.handle), supplierPrice, '-'), p.handle);
 
     const { rows } = await db.query(
-      `INSERT INTO products (slug, source_handle, source_lastmod, synced_at, name, brand, description_html, images, category_id, subcategory_id, option_names, active)
-       VALUES ($1,$2,$3,NOW(),$4,$5,$6,$7,$8,$9,$10,TRUE)
-       ON CONFLICT (source_handle) DO UPDATE SET slug = EXCLUDED.slug, source_lastmod = EXCLUDED.source_lastmod, synced_at = NOW(),
+      `INSERT INTO products (slug, source_handle, source_lastmod, synced_at, name, brand, description_html, images, category_id, subcategory_id, option_names, active, source_hash)
+       VALUES ($1,$2,$3,NOW(),$4,$5,$6,$7,$8,$9,$10,TRUE,$11)
+       ON CONFLICT (source_handle) DO UPDATE SET slug = EXCLUDED.slug, source_lastmod = EXCLUDED.source_lastmod, synced_at = NOW(), source_hash = EXCLUDED.source_hash,
          name = EXCLUDED.name, brand = EXCLUDED.brand, description_html = EXCLUDED.description_html, images = EXCLUDED.images,
          category_id = EXCLUDED.category_id, subcategory_id = EXCLUDED.subcategory_id, option_names = EXCLUDED.option_names, active = TRUE
        RETURNING id, (xmax = 0) AS inserted`,
-      [slug, p.handle, lastmod, name, brand, cleanDescription(p.description_html), imgs.map((x) => x.path), cat?.id ?? null, sub?.id ?? null, p.option_names.map(cleanText)]
+      [slug, p.handle, lastmod, name, brand, cleanDescription(p.description_html), imgs.map((x) => x.path), cat?.id ?? null, sub?.id ?? null, p.option_names.map(cleanText), productHash(p)]
     );
     const productId = rows[0].id;
 

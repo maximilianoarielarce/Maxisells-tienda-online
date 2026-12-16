@@ -2,10 +2,15 @@
 //   node sync/run.mjs rapida    -> solo productos nuevos o modificados (según la fecha que marca el proveedor)
 //   node sync/run.mjs completa  -> relee todos los productos
 // Los productos que el proveedor saca se ocultan (no se borran, para no romper pedidos viejos).
-import { createPool, fetchText, hasPhotoEditor, parseProduct, processNewImages, readSitemap, runPool, upsertProduct, SUPPLIER } from './lib.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createPool, fetchText, hasPhotoEditor, parseProduct, processNewImages, productHash, readSitemap, runPool, upsertProduct, SUPPLIER } from './lib.mjs';
 
 const mode = process.argv[2] === 'completa' ? 'completa' : 'rapida';
 const pool = createPool();
+// Mantiene las tablas al día (agrega columnas nuevas si el proyecto se actualizó); no borra nada.
+await pool.query(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../db/schema.sql'), 'utf8'));
 const { rows: logRows } = await pool.query('INSERT INTO sync_log (mode) VALUES ($1) RETURNING id', [mode]);
 const logId = logRows[0].id;
 const stats = { nuevos: 0, actualizados: 0, ocultados: 0, sin_cambios: 0, errores: 0 };
@@ -25,7 +30,7 @@ async function finish(ok, extra = '') {
 
 try {
   const sitemap = await readSitemap();
-  const { rows: current } = await pool.query('SELECT source_handle, source_lastmod, active FROM products');
+  const { rows: current } = await pool.query('SELECT source_handle, source_lastmod, active, source_hash FROM products');
   const activeCount = current.filter((p) => p.active).length;
 
   // Freno de seguridad: si la lista del proveedor viene vacía o mucho más chica, no se toca nada.
@@ -42,12 +47,20 @@ try {
   stats.sin_cambios = sitemap.size - todo.length;
 
   const gone = [];
-  await runPool(todo, 4, async ([handle, lastmod]) => {
+  const unchanged = [];
+  await runPool(todo, 6, async ([handle, lastmod]) => {
     try {
       const { status, text } = await fetchText(`${SUPPLIER}/productos/${encodeURIComponent(handle)}/`);
       if (status === 404) return gone.push(handle);
       const product = parseProduct(text, handle);
       if (!product || product.variants.length === 0) throw new Error('no se pudo leer la página');
+      const prev = known.get(handle);
+      if (prev && prev.active && prev.source_hash === productHash(product)) {
+        // igual que la última vez: no hace falta volver a guardarlo
+        unchanged.push([handle, lastmod]);
+        stats.sin_cambios++;
+        return;
+      }
       const { result, warnings: w } = await upsertProduct(pool, product, lastmod);
       stats[result === 'nuevo' ? 'nuevos' : 'actualizados']++;
       warnings.push(...w);
@@ -56,6 +69,14 @@ try {
       errors.push(`${handle}: ${e.message}`);
     }
   });
+
+  if (unchanged.length) {
+    await pool.query(
+      `UPDATE products p SET synced_at = NOW(), source_lastmod = u.lastmod
+       FROM unnest($1::text[], $2::text[]) AS u(handle, lastmod) WHERE p.source_handle = u.handle`,
+      [unchanged.map((u) => u[0]), unchanged.map((u) => u[1])]
+    );
+  }
 
   // Si fallaron muchas páginas, puede que el proveedor haya cambiado su web: se avisa y no se oculta nada.
   const tooManyErrors = stats.errores > Math.max(20, todo.length * 0.05);
