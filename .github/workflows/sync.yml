@@ -2,7 +2,7 @@ name: Sincronizar con el proveedor
 
 on:
   schedule:
-    # Horarios en UTC (Argentina = UTC-3)
+    # Horarios en UTC (Argentina = UTC-3) - rápida cada hora, completa 2 veces por día
     - cron: '7 * * * *'     # rápida: cada hora
     - cron: '23 7 * * *'    # completa: 4:23 h Argentina
     - cron: '23 17 * * *'   # completa: 14:23 h Argentina
