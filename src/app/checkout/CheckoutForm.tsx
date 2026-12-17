@@ -75,7 +75,7 @@ export default function CheckoutForm({ provincias, costs }: { provincias: string
         <div className="summary-row"><span>Subtotal</span><span>{formatARS(subtotal)}</span></div>
         <div className="summary-row">
           <span>Envío</span>
-          <span>{shipping === undefined ? 'Elegí tu provincia' : shipping === null ? 'A coordinar' : shipping === 0 ? 'Gratis' : formatARS(shipping)}</span>
+          <span>{shipping === undefined ? 'Elegí tu provincia' : shipping === null ? 'A coordinar por WhatsApp' : shipping === 0 ? 'Gratis' : formatARS(shipping)}</span>
         </div>
         {shipping === null && <p className="muted">Te contactamos por WhatsApp para coordinar el costo del envío.</p>}
         <div className="summary-row total"><span>Total</span><strong>{formatARS(total)}</strong></div>
