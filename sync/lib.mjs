@@ -1,6 +1,6 @@
 // Lectura de la web del proveedor y carga en la base de MaxiSells.
 // Lo usan db/setup.mjs (carga inicial) y sync/run.mjs (sincronización).
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -242,27 +242,33 @@ export function hasPhotoEditor() {
   return tess && py;
 }
 
-export async function processNewImages(pool, limit = 150) {
+// Revisa todas las fotos pendientes, 4 a la vez, hasta que la corrida llega a maxMinutes desde que arrancó;
+// las que no alcanzan quedan pendientes para la próxima sincronización.
+export async function processNewImages(pool, maxMinutes = 28) {
+  const deadline = Date.now() - process.uptime() * 1000 + maxMinutes * 60000;
   const { rows } = await pool.query(
     `SELECT i.hash, i.url,
        (SELECT name FROM products p WHERE p.active AND i.path = ANY(p.images) LIMIT 1) AS product
      FROM images i
      WHERE i.status = 'pendiente' AND EXISTS (SELECT 1 FROM products p WHERE p.active AND i.path = ANY(p.images))
-     ORDER BY i.hash LIMIT $1`,
-    [limit]
+     ORDER BY i.hash`
   );
   const result = { revisadas: 0, editadas: [], fallidas: [] };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fotos-'));
   const script = path.join(ROOT, 'sync/editar_foto.py');
-  await runPool(rows, 2, async (img) => {
+  await runPool(rows, 4, async (img) => {
+    if (Date.now() >= deadline) return; // se acabó el tiempo: queda pendiente
     try {
       const res = await fetch(img.url, { signal: AbortSignal.timeout(60000) });
       if (!res.ok) return;
       const src = path.join(dir, `${img.hash}.src`);
       const dst = path.join(dir, `${img.hash}.webp`);
       fs.writeFileSync(src, Buffer.from(await res.arrayBuffer()));
-      const run = spawnSync('python3', [script, src, dst, String(MARKUP)], { timeout: 180000, maxBuffer: 1024 * 1024 });
-      const info = JSON.parse(run.stdout?.toString().trim().split('\n').pop() || '{"status":"fallo","motivo":"sin respuesta"}');
+      // execFile (no spawnSync) para que de verdad corran 4 a la vez; cada una usa un solo núcleo
+      const stdout = await new Promise((resolve) =>
+        execFile('python3', [script, src, dst, String(MARKUP)], { timeout: 180000, maxBuffer: 1024 * 1024, env: { ...process.env, OMP_THREAD_LIMIT: '1' } }, (err, out) => resolve(out ?? ''))
+      );
+      const info = JSON.parse(stdout.toString().trim().split('\n').pop() || '{"status":"fallo","motivo":"sin respuesta"}');
       const status = info.status === 'editada' ? 'editada' : info.status === 'sin_cambios' ? 'ok' : 'fallo';
       const edited = status === 'editada' ? fs.readFileSync(dst) : null;
       await pool.query(
